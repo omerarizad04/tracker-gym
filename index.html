@@ -2059,10 +2059,8 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
     return items.map((it, i) => {
       let head = '';
       if (it.block !== cur) { cur = it.block; if (it.block) head = `<span class="blocktag ${esc(it.tag)}">${esc(it.block)}</span>`; }
-      const tgt = exTarget(it.target || {});
       return `${head}<div class="exl" data-i="${i}">
         <div class="row between">${it.custom ? `<input data-k="name" class="grow" value="${esc(it.name)}" placeholder="Nombre del ejercicio" list="exnames" aria-label="Ejercicio">` : `<h3 class="grow">${esc(it.name)}</h3>`}<span class="exmv">${items.length > 1 ? `<button type="button" class="icon ghost" data-mvex="${i}:-1" aria-label="Subir ejercicio"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" class="icon ghost" data-mvex="${i}:1" aria-label="Bajar ejercicio"${i === items.length - 1 ? ' disabled' : ''}>↓</button>` : ''}<button type="button" class="icon ghost" data-rmex="${i}" aria-label="Quitar ejercicio">×</button></span></div>
-        ${tgt || it.target?.note || it.last ? `<div class="meta">${tgt ? `Objetivo: <b>${esc(tgt)}</b>` : ''}${it.target?.note ? `${tgt ? ' · ' : ''}${esc(it.target.note)}` : ''}${it.last ? `<br>Última vez (${fmtShort(it.last.w.date)}): <b>${esc(setsTxt(it.last.e.sets, it.last.e.m2 || it.m.m2, it.last.e.parts))}</b>` : ''}</div>` : ''}
         ${(() => { const m = it.m || { m1: 'reps', m2: 'kg' }, none = m.m2 === 'none', k = isKg(m.m2) ? 'w' : 'x', lab = M2[m.m2]?.[0] || 'Kg';
           const P = it.parts?.length ? it.parts : null, multi = P && P.length > 1;
           const row = (s, j, n) => `<div class="set" data-row${P ? ` data-p="${s.p ?? 0}"` : ''} data-rp="${s.rp ? 1 : 0}"${s.rp ? ` data-tk="${tkOf(s)}"` : ''}><span class="i${s.rp ? ' rp' : ''}">${s.rp ? TECH[tkOf(s)][0] : n}</span><input data-k="r" inputmode="text" value="${esc(s.r ?? '')}" aria-label="${s.rp ? TECH[tkOf(s)][1] : (M1[m.m1] || 'Reps') + ' serie ' + n}"${s.rp ? ` placeholder="${TECH[tkOf(s)][2]}"` : ''}${none ? ' style="grid-column:span 2"' : ''}>${none ? '' : `<input data-k="${k}" inputmode="${M2[m.m2]?.[1] || 'decimal'}" value="${esc(s[k] ?? '')}" aria-label="${lab} serie ${n}"${m.m2 === 'banda' ? ' placeholder="color"' : ''}>`}<button type="button" class="ok" aria-pressed="${s.ok ? 'true' : 'false'}" aria-label="Serie hecha">✓</button><button type="button" class="icon ghost" data-rmset="${i}:${j}" aria-label="Quitar serie">−</button></div>`;
@@ -2724,7 +2722,7 @@ boot();
 
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
 <script>(() => {
-  const BUILD = '1796152412774'; let last = 0, pending = false;
+  const BUILD = '1796153060472'; let last = 0, pending = false;
   const sheetOpen = () => { const s = document.getElementById('sheet'); return s && !s.hidden; };
   // at most one automatic reload per new version, so a server still handing out the old page cannot cause a loop
   const go = () => { if (sheetOpen()) return; try { if (localStorage.getItem('tg-reloaded-for') === pending) return; localStorage.setItem('tg-reloaded-for', pending); } catch (e) {} location.reload(); };
