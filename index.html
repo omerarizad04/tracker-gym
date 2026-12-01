@@ -142,6 +142,8 @@ label.f{display:flex;flex-direction:column;gap:6px;min-width:0}
 .presets{display:flex;gap:6px;align-items:center}
 .presets button{flex:1;min-height:32px;padding:4px 6px;font-size:12.5px;border-color:var(--line)}
 .presets button[aria-pressed="true"]{border-color:var(--fg)}
+.presets button.bell{flex:0 0 40px;display:grid;place-items:center;padding:0;color:var(--muted)}
+.presets button.bell[aria-pressed="true"]{color:var(--fg)}
 @media (prefers-reduced-motion:reduce){.rest .bar i{transition:none}}
 /* performance pyramid */
 .pyr{display:flex;flex-direction:column;align-items:center;gap:4px}
@@ -2101,7 +2103,7 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
         <button type="button" class="rest-go" id="rest-go"><b id="rest-t">1:30</b><small id="rest-s">Descanso · tocar para iniciar</small></button>
         <button type="button" class="icon" id="rest-plus" aria-label="Añadir 15 segundos">+15</button></div>
       <div class="bar"><i id="rest-bar" style="width:100%"></i></div>
-      <div class="presets">${[60, 90, 120, 180].map(s => `<button type="button" data-rest="${s}">${s < 120 ? s + '"' : s/60 + "'"}</button>`).join('')}<button type="button" id="rest-auto" aria-pressed="true" title="Iniciar solo al marcar una serie">Auto ✓</button></div>
+      <div class="presets">${[60, 90, 120, 180].map(s => `<button type="button" data-rest="${s}">${s < 120 ? s + '"' : s/60 + "'"}</button>`).join('')}<button type="button" id="rest-auto" aria-pressed="true" title="Iniciar solo al marcar una serie">Auto ✓</button><button type="button" id="rest-push" class="bell" aria-pressed="false" aria-label="Avisarme al terminar el descanso aunque esté fuera de la app" hidden><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg></button></div>
     </div></div>`;
   openSheet(dayName, inner, sh => {
     const list = $('#lg-list', sh);
@@ -2136,6 +2138,15 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
       if (!actx) return;
       [0, 0.28, 0.56].forEach((o, i) => { const os = actx.createOscillator(), g = actx.createGain(), s = actx.currentTime + o; os.frequency.value = i === 2 ? 1320 : 880; os.connect(g); g.connect(actx.destination); g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(0.45, s + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.2); os.start(s); os.stop(s + 0.22); });
     };
+    // ---- rest-end notification (app only): the server keeps the end time and notifies even with the app closed.
+    // While the app is on screen the last 2.5 s are left to the beep, so the notification does not arrive twice.
+    const PU = window.tgPush; let armed = null;
+    const pushSync = () => {
+      if (!PU) return;
+      const want = rest.end && !(document.visibilityState === 'visible' && rest.end - Date.now() < 2500) ? rest.end : null;
+      if (want === armed) return; armed = want;
+      if (want) PU.arm(want); else PU.disarm();
+    };
     const fmtT = s => { const c = Math.max(0, Math.ceil(s)); return `${Math.floor(c / 60)}:${pad(c % 60)}`; };
     const restEl = $('#rest', sh);
     const paint = () => {
@@ -2146,6 +2157,8 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
       restEl.classList.toggle('running', !!rest.end); restEl.classList.toggle('done', rest.done);
       $$('[data-rest]', sh).forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.rest) === rest.dur));
       $('#rest-auto', sh).setAttribute('aria-pressed', auto);
+      if (PU?.supported()) { const b = $('#rest-push', sh); b.hidden = false; b.setAttribute('aria-pressed', PU.on()); }
+      pushSync();
     };
     const restStart = d => { ensureAudio(); if (d) rest.dur = d; rest.done = false; rest.end = Date.now() + rest.dur * 1000; paint(); };
     const restTick = setInterval(() => { if (rest.end && Date.now() >= rest.end) { rest.end = null; rest.left = rest.dur; rest.done = true; beep(); } paint(); }, 250);
@@ -2166,6 +2179,17 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
     $('#rest-plus', sh).addEventListener('click', () => nudge(15));
     $$('[data-rest]', sh).forEach(b => b.addEventListener('click', () => { const v = Number(b.dataset.rest); setPref('tg-rest', v); rest.left = v; restStart(v); }));
     $('#rest-auto', sh).addEventListener('click', () => { auto = !auto; setPref('tg-rest-auto', auto ? '1' : '0'); paint(); toast(auto ? 'El descanso empieza solo al marcar ✓ una serie' : 'Descanso manual'); });
+    $('#rest-push', sh).addEventListener('click', () => {
+      if (!PU) return;
+      if (PU.on()) { PU.disable(); armed = null; paint(); toast('Aviso de descanso apagado'); return; }
+      PU.enable().then(r => {
+        if (r === 'granted') { armed = null; paint(); toast('Listo: te aviso cuando termine el descanso, aunque estés en otra app'); }
+        else if (r === 'denied') toast('Las notificaciones están bloqueadas: actívalas en Ajustes › Notificaciones › Temple');
+        else toast('No se activó el aviso');
+      }).catch(() => toast('No pude activar el aviso. Revisa tu conexión.'));
+    });
+    const onVis = () => pushSync();
+    document.addEventListener('visibilitychange', onVis);
     paint();
     try { navigator.wakeLock?.request('screen').then(x => wl = x).catch(() => {}); } catch (e) {}
     if (live) { const tm = $('#lg-timer', sh); iv = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); if (tm) tm.textContent = `${pad(Math.floor(s/60))}:${pad(s%60)}`; }, 1000); }
@@ -2286,7 +2310,7 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
     if (draft?.f) { const f = draft.f; if ($('#lg-dur', sh)) $('#lg-dur', sh).value = f.dur ?? ''; if ($('#lg-feel', sh)) $('#lg-feel', sh).value = f.feel ?? ''; if ($('#lg-notes', sh)) $('#lg-notes', sh).value = f.notes ?? ''; if (f.name != null && $('#lg-name', sh)) $('#lg-name', sh).value = f.name; }
     const base = draft ? null : (sync(), snap());   // a fresh session only becomes a draft once something changes
     let finished = false, saveT = null;
-    function dropDraft() { finished = true; clearTimeout(saveT); try { localStorage.removeItem(dKey); } catch (e) {} }
+    function dropDraft() { finished = true; if (armed) { armed = null; PU?.disarm(); } clearTimeout(saveT); try { localStorage.removeItem(dKey); } catch (e) {} }
     const saveDraft = () => {
       clearTimeout(saveT); if (finished) return;
       try { sync(); } catch (e) {}
@@ -2298,7 +2322,7 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
     const onHide = () => { if (document.visibilityState === 'hidden') saveDraft(); };
     document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', saveDraft);
     $('#lg-draftx', sh)?.addEventListener('click', () => { dropDraft(); closeSheet(); openLogger({ date, p: pid, d: did, w: wid, free }); toast('Sesión empezada de cero'); });
-    return () => { saveDraft(); finished = true; document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', saveDraft); clearInterval(iv); clearInterval(restTick); try { wl?.release(); actx?.close(); } catch (e) {} };
+    return () => { saveDraft(); finished = true; document.removeEventListener('visibilitychange', onHide); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pagehide', saveDraft); clearInterval(iv); clearInterval(restTick); try { wl?.release(); actx?.close(); } catch (e) {} };
   }, live ? `<span class="timer" id="lg-timer" aria-live="off">00:00</span>` : '');
 }
 
@@ -2722,7 +2746,7 @@ boot();
 
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
 <script>(() => {
-  const BUILD = '1796153060472'; let last = 0, pending = false;
+  const BUILD = '1796159617340'; let last = 0, pending = false;
   const sheetOpen = () => { const s = document.getElementById('sheet'); return s && !s.hidden; };
   // at most one automatic reload per new version, so a server still handing out the old page cannot cause a loop
   const go = () => { if (sheetOpen()) return; try { if (localStorage.getItem('tg-reloaded-for') === pending) return; localStorage.setItem('tg-reloaded-for', pending); } catch (e) {} location.reload(); };

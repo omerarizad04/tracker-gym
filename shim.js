@@ -123,6 +123,31 @@
     delete: async id => { await sb.storage.from('photos').remove([id]); }
   };
 
+  /* ---------- rest-end notification (push): the server sends it at fire_at, even with the app closed ---------- */
+  const PUSH_FN = (cfg.url || '') + '/functions/v1/rest-push';
+  const b64u = s => { const r = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+  const pushOk = () => !!sb && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const saveSub = async reg => {
+    let s = await reg.pushManager.getSubscription();
+    if (!s) { const { publicKey } = await (await fetch(PUSH_FN)).json(); s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(publicKey) }); }
+    const j = s.toJSON(); const { error } = await sb.from('push_subs').upsert({ user_id: uid, endpoint: j.endpoint, sub: j });
+    if (error) throw error;
+  };
+  window.tgPush = {
+    supported: pushOk,
+    on: () => pushOk() && Notification.permission === 'granted' && localStorage.getItem('tg-push') === '1',
+    // must be called straight from a tap: iOS only asks for permission inside a user gesture
+    async enable() {
+      if (!pushOk()) return 'unsupported';
+      const perm = await Notification.requestPermission(); if (perm !== 'granted') return perm;
+      await saveSub(await navigator.serviceWorker.ready);
+      localStorage.setItem('tg-push', '1'); return 'granted';
+    },
+    disable() { localStorage.setItem('tg-push', '0'); window.tgPush.disarm(); },
+    arm(endMs) { if (!window.tgPush.on() || !uid) return; sb.from('rest_alarms').upsert({ user_id: uid, fire_at: new Date(endMs).toISOString() }).then(() => {}, () => {}); },
+    disarm() { if (!uid || !sb) return; sb.from('rest_alarms').delete().eq('user_id', uid).then(() => {}, () => {}); }
+  };
+
   window.claude = { use: async name => { await ready; return name === 'db' ? db : name === 'assets' ? assets : null; } };
 
   /* ---------- login screen ---------- */
@@ -175,6 +200,8 @@
     try { await fetchAll(); } catch (e) { meta.fromCache = true; }
     subscribe();
     resolveReady();
+    // iOS can renew the push subscription; keep the stored one current
+    if (window.tgPush.on()) navigator.serviceWorker.ready.then(saveSub).catch(() => {});
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refresh(); subscribe(); } });
     window.addEventListener('online', () => { refresh(); subscribe(); });
   }
