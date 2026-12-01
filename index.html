@@ -2723,5 +2723,19 @@ boot();
 </script>
 
 <script>if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));</script>
+<script>(() => {
+  const BUILD = '1796152412774'; let last = 0, pending = false;
+  const sheetOpen = () => { const s = document.getElementById('sheet'); return s && !s.hidden; };
+  // at most one automatic reload per new version, so a server still handing out the old page cannot cause a loop
+  const go = () => { if (sheetOpen()) return; try { if (localStorage.getItem('tg-reloaded-for') === pending) return; localStorage.setItem('tg-reloaded-for', pending); } catch (e) {} location.reload(); };
+  const check = async () => {
+    if (pending) return go();
+    if (Date.now() - last < 20000) return; last = Date.now();
+    try { const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' }); const j = await r.json(); if (j.v && j.v !== BUILD) { pending = String(j.v); go(); } } catch (e) {}
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  addEventListener('pageshow', check); setInterval(() => { if (pending) go(); }, 3000);
+  setInterval(() => { if (document.visibilityState === 'visible') check(); }, 120000);
+})();</script>
 </body>
 </html>
