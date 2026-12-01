@@ -264,6 +264,8 @@ nav.tabs button[aria-current="page"]::before{content:"";position:absolute;top:0;
 .subp .label{color:var(--fg)}
 .subp .t{font-size:12px;color:var(--muted)}
 .addrow{display:flex;gap:6px;align-self:flex-start}
+.addrow.techs{flex-wrap:wrap;align-self:stretch}
+.rprow select.techsel{width:auto;padding:5px 8px;font-size:13px;min-height:0}
 .sets>.addp{margin-left:30px}
 .edsub{display:flex;flex-direction:column;gap:6px;margin-left:6px;padding-left:10px;border-left:1px solid var(--edge)}
 .edsub .edrow input:first-child{font-size:13.5px}
@@ -541,11 +543,15 @@ const painColor = p => p == null ? 'var(--muted)' : p <= 2 ? 'var(--good)' : p <
 // Sub-blocks: an exercise may carry `parts` (e.g. calves: unilateral then both feet), each with its own sets/reps/kg
 // and an optional rest-pause last set (rpW → rpTo kg). Logged sets keep `p` (part index) and `rp`.
 const hasV = v => v != null && v !== '';
+// Intensity techniques ("técnicas de intensidad") for the last set of an exercise or sub-block: part.rp = true + part.tk.
+// Sets logged with one keep rp + tk. Old data has no tk: it was a drop set (kg → kg).
+const TECH = { drop: ['DS', 'Drop set', '12+8'], rp: ['RP', 'Rest-pause', '12+4+2'], myo: ['MYO', 'Myo-reps', '15+5+5'], forz: ['FORZ', 'Reps forzadas', '10+2'], neg: ['NEG', 'Negativas', '10+3'], parc: ['PARC', 'Parciales', '12+6'] };
+const tkOf = o => TECH[o?.tk] ? o.tk : 'drop';
 const partTarget = pt => {
   const a = [];
   if (pt.sets) a.push(`${pt.sets}×${pt.reps || '?'}`);
   if (hasV(pt.weight)) a.push(`${fmtN(pt.weight)} kg`);
-  if (pt.rp) a.push(`última rest-pause${hasV(pt.rpW) ? ' ' + fmtN(pt.rpW) : ''}${hasV(pt.rpTo) ? ' → ' + fmtN(pt.rpTo) : ''}${hasV(pt.rpW) || hasV(pt.rpTo) ? ' kg' : ''}`);
+  if (pt.rp) a.push(`última en ${TECH[tkOf(pt)][1].toLowerCase()}${hasV(pt.rpW) ? ' ' + fmtN(pt.rpW) : ''}${hasV(pt.rpTo) ? ' → ' + fmtN(pt.rpTo) : ''}${hasV(pt.rpW) || hasV(pt.rpTo) ? ' kg' : ''}`);
   return a.join(' · ');
 };
 const exTarget = ex => {
@@ -569,7 +575,7 @@ function exMetric(ex) {
 }
 const isKg = m2 => m2 === 'kg' || m2 === 'lastre';
 const fromNote = (note, m2) => { const re = { incl: /inclinaci[oó]n\s*(\d+(?:[.,]\d+)?)/i, nivel: /nivel\s*(\d+(?:[.,]\d+)?)/i, vel: /velocidad\s*(\d+(?:[.,]\d+)?)/i }[m2]; const m = re && String(note || '').match(re); return m ? m[1].replace(',', '.') : ''; };
-const set1Txt = (s, m2) => `${s.rp ? 'RP ' : ''}${s.r || '?'}${s.w != null && s.w !== '' ? '×' + fmtN(s.w) : ''}${s.x != null && s.x !== '' ? ` · ${(M2[m2]?.[0] || '').toLowerCase()} ${s.x}`.replace(' ·  ', ' · ') : ''}`;
+const set1Txt = (s, m2) => `${s.rp ? TECH[tkOf(s)][0] + ' ' : ''}${s.r || '?'}${s.w != null && s.w !== '' ? '×' + fmtN(s.w) : ''}${s.x != null && s.x !== '' ? ` · ${(M2[m2]?.[0] || '').toLowerCase()} ${s.x}`.replace(' ·  ', ' · ') : ''}`;
 const setsTxt = (sets, m2, parts) => {
   sets = sets || [];
   if (!(parts?.length > 1)) return sets.map(s => set1Txt(s, m2)).join(', ');
@@ -1982,8 +1988,9 @@ function openSheet(title, inner, onMount, extraHead = '') {
   if (onMount) sheetCleanup = onMount(sh) || null;
 }
 function closeSheet() {
+  // cleanup first, while the sheet's fields still exist (the session draft reads them)
+  if (sheetCleanup) { const c = sheetCleanup; sheetCleanup = null; c(); }
   $('#sheet').hidden = true; $('#scrim').hidden = true; $('#sheet').innerHTML = ''; document.documentElement.style.overflow = '';
-  if (sheetCleanup) { sheetCleanup(); sheetCleanup = null; }
   scheduleRender();
 }
 $('#scrim').addEventListener('click', closeSheet);
@@ -2020,13 +2027,13 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
       const last = lastLogFor(ex.name, date, null);
       const m = exMetric(ex);
       if (ex.parts?.length) {
-        const parts = ex.parts.map(pt => ({ label: pt.label || '', sets: Math.max(1, Number(pt.sets) || 1), reps: pt.reps ?? '', weight: pt.weight ?? null, rp: !!pt.rp, rpW: pt.rpW ?? null, rpTo: pt.rpTo ?? null }));
+        const parts = ex.parts.map(pt => ({ label: pt.label || '', sets: Math.max(1, Number(pt.sets) || 1), reps: pt.reps ?? '', weight: pt.weight ?? null, rp: !!pt.rp, tk: pt.rp ? tkOf(pt) : undefined, rpW: pt.rpW ?? null, rpTo: pt.rpTo ?? null }));
         // a new session always starts from the routine's current values, never from the last session
         const sets = [];
         parts.forEach((pt, k) => {
           for (let i = 0; i < pt.sets; i++) {
             const rp = pt.rp && i === pt.sets - 1;
-            sets.push({ r: rp ? '' : pt.reps, w: isKg(m.m2) ? (rp ? (pt.rpW ?? pt.weight ?? '') : (pt.weight ?? '')) : '', x: isKg(m.m2) || m.m2 === 'none' ? '' : fromNote(ex.note, m.m2), ok: false, p: k, rp });
+            sets.push({ r: rp ? '' : pt.reps, w: isKg(m.m2) ? (rp ? (pt.rpW ?? pt.weight ?? '') : (pt.weight ?? '')) : '', x: isKg(m.m2) || m.m2 === 'none' ? '' : fromNote(ex.note, m.m2), ok: false, p: k, rp, ...(rp ? { tk: pt.tk } : {}) });
           }
         });
         items.push({ name: ex.name, block: b.title || '', tag: b.tag || '', target: { parts, note: ex.note }, parts, sets, last, m });
@@ -2039,8 +2046,14 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
   } else if (isFree) {
     items.push({ name: '', block: '', tag: '', target: {}, sets: [{ r: '', w: '', x: '', ok: false }], last: null, custom: true, m: { m1: 'reps', m2: 'kg' } });
   }
+  // ---- draft: the session in progress is kept on the phone, so leaving to the menu (or the app being closed) loses nothing ----
+  const dKey = 'tg-draft:' + (existing ? 'w:' + existing.id : `${date}|${isFree ? 'libre' : pid + '|' + did}`);
+  let draft = null;
+  try { draft = JSON.parse(localStorage.getItem(dKey) || 'null'); } catch (e) {}
+  if (draft && !(Date.now() - (draft.at || 0) < 18 * 3600e3 && Array.isArray(draft.items))) { try { localStorage.removeItem(dKey); } catch (e) {} draft = null; }
+  if (draft) items = draft.items.map(it => ({ ...it, last: it.name ? lastLogFor(it.name, date, existing?.id ?? null) : null }));
   const dayName = existing?.dayName || day?.name || 'Sesión libre';
-  const t0 = Date.now(), live = !existing && date === today();
+  const t0 = draft?.t0 || Date.now(), live = !existing && date === today();
   const exHtml = () => {
     let cur = null;
     return items.map((it, i) => {
@@ -2052,8 +2065,9 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
         ${tgt || it.target?.note || it.last ? `<div class="meta">${tgt ? `Objetivo: <b>${esc(tgt)}</b>` : ''}${it.target?.note ? `${tgt ? ' · ' : ''}${esc(it.target.note)}` : ''}${it.last ? `<br>Última vez (${fmtShort(it.last.w.date)}): <b>${esc(setsTxt(it.last.e.sets, it.last.e.m2 || it.m.m2, it.last.e.parts))}</b>` : ''}</div>` : ''}
         ${(() => { const m = it.m || { m1: 'reps', m2: 'kg' }, none = m.m2 === 'none', k = isKg(m.m2) ? 'w' : 'x', lab = M2[m.m2]?.[0] || 'Kg';
           const P = it.parts?.length ? it.parts : null, multi = P && P.length > 1;
-          const row = (s, j, n) => `<div class="set" data-row${P ? ` data-p="${s.p ?? 0}"` : ''} data-rp="${s.rp ? 1 : 0}"><span class="i${s.rp ? ' rp' : ''}">${s.rp ? 'RP' : n}</span><input data-k="r" inputmode="text" value="${esc(s.r ?? '')}" aria-label="${s.rp ? 'Rest-pause' : (M1[m.m1] || 'Reps') + ' serie ' + n}"${s.rp ? ' placeholder="12+4+2"' : ''}${none ? ' style="grid-column:span 2"' : ''}>${none ? '' : `<input data-k="${k}" inputmode="${M2[m.m2]?.[1] || 'decimal'}" value="${esc(s[k] ?? '')}" aria-label="${lab} serie ${n}"${m.m2 === 'banda' ? ' placeholder="color"' : ''}>`}<button type="button" class="ok" aria-pressed="${s.ok ? 'true' : 'false'}" aria-label="Serie hecha">✓</button><button type="button" class="icon ghost" data-rmset="${i}:${j}" aria-label="Quitar serie">−</button></div>`;
-          const adds = key => `<div class="addrow${multi ? ' addp' : ''}"><button class="sm ghost" type="button" data-addset="${key}">+ Serie</button><button class="sm ghost" type="button" data-addset="${key}" data-kind="rp">+ Serie RP</button></div>`;
+          const row = (s, j, n) => `<div class="set" data-row${P ? ` data-p="${s.p ?? 0}"` : ''} data-rp="${s.rp ? 1 : 0}"${s.rp ? ` data-tk="${tkOf(s)}"` : ''}><span class="i${s.rp ? ' rp' : ''}">${s.rp ? TECH[tkOf(s)][0] : n}</span><input data-k="r" inputmode="text" value="${esc(s.r ?? '')}" aria-label="${s.rp ? TECH[tkOf(s)][1] : (M1[m.m1] || 'Reps') + ' serie ' + n}"${s.rp ? ` placeholder="${TECH[tkOf(s)][2]}"` : ''}${none ? ' style="grid-column:span 2"' : ''}>${none ? '' : `<input data-k="${k}" inputmode="${M2[m.m2]?.[1] || 'decimal'}" value="${esc(s[k] ?? '')}" aria-label="${lab} serie ${n}"${m.m2 === 'banda' ? ' placeholder="color"' : ''}>`}<button type="button" class="ok" aria-pressed="${s.ok ? 'true' : 'false'}" aria-label="Serie hecha">✓</button><button type="button" class="icon ghost" data-rmset="${i}:${j}" aria-label="Quitar serie">−</button></div>`;
+          const adds = key => { const pt = P?.[+key.split(':')[1] || 0], tk = pt?.rp ? tkOf(pt) : null;
+            return `<div class="addrow${multi ? ' addp' : ''}"><button class="sm ghost" type="button" data-addset="${key}">+ Serie</button>${tk ? `<button class="sm ghost" type="button" data-addset="${key}" data-kind="rp" data-tk="${tk}">+ Serie ${TECH[tk][0]}</button>` : ''}<button class="sm ghost" type="button" data-techpick="${key}"${tk ? ' aria-label="Otra técnica"' : ''}>${tk ? '⋯' : '+ Técnica'}</button></div>`; };
           let rows = '', cur = null, n = 0;
           it.sets.forEach((s, j) => {
             if (multi && (s.p ?? 0) !== cur) {
@@ -2070,7 +2084,8 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
     }).join('') || '<div class="empty">Sin ejercicios. Añade uno abajo.</div>';
   };
   const known = [...new Set([...S.programs.flatMap(pp => (pp.days||[]).flatMap(dayExNames)), ...S.workouts.flatMap(w => (w.entries||[]).map(e => e.name))])];
-  const inner = `<div class="row"><span class="chip"><i class="dot c-${esc(isFree ? 'libre' : p?.color || '')}"></i>${esc(isFree ? 'Sesión libre' : p?.name || existing?.programName || '')}</span><span class="muted small">${fmtD(date)}</span></div>
+  const inner = `${draft ? `<div class="row between small" id="lg-draftw" style="border:1px solid var(--line);border-radius:12px;padding:8px 10px"><span class="muted">Retomando la sesión que dejaste a medias</span><button type="button" class="sm ghost" id="lg-draftx">Empezar de cero</button></div>` : ''}
+    <div class="row"><span class="chip"><i class="dot c-${esc(isFree ? 'libre' : p?.color || '')}"></i>${esc(isFree ? 'Sesión libre' : p?.name || existing?.programName || '')}</span><span class="muted small">${fmtD(date)}</span></div>
     ${isFree ? `<label class="f"><span class="label">Nombre de la sesión</span><input id="lg-name" value="${esc(existing?.dayName || 'Sesión libre')}"></label>` : ''}
     <datalist id="exnames">${known.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <div id="lg-list" style="display:flex;flex-direction:column;gap:10px"></div>
@@ -2092,7 +2107,7 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
     </div></div>`;
   openSheet(dayName, inner, sh => {
     const list = $('#lg-list', sh);
-    const sync = () => $$('.exl[data-i]', list).forEach(el => { const it = items[+el.dataset.i]; const nm = $('[data-k="name"]', el); if (nm) it.name = nm.value; it.sets = $$('.set[data-row]', el).map(r => ({ r: $('[data-k="r"]', r).value.trim(), w: $('[data-k="w"]', r)?.value.trim() ?? '', x: $('[data-k="x"]', r)?.value.trim() ?? '', ok: $('.ok', r).getAttribute('aria-pressed') === 'true', rp: r.dataset.rp === '1', ...(r.dataset.p != null ? { p: +r.dataset.p } : {}) })); });
+    const sync = () => $$('.exl[data-i]', list).forEach(el => { const it = items[+el.dataset.i]; const nm = $('[data-k="name"]', el); if (nm) it.name = nm.value; it.sets = $$('.set[data-row]', el).map(r => ({ r: $('[data-k="r"]', r).value.trim(), w: $('[data-k="w"]', r)?.value.trim() ?? '', x: $('[data-k="x"]', r)?.value.trim() ?? '', ok: $('.ok', r).getAttribute('aria-pressed') === 'true', rp: r.dataset.rp === '1', ...(r.dataset.tk ? { tk: r.dataset.tk } : {}), ...(r.dataset.p != null ? { p: +r.dataset.p } : {}) })); });
     // exercises added to / dropped from this session compared with the routine day; they can be saved into that day only
     const structDiff = () => {
       if (!p || !day || p.kind === 'joints') return { add: [], rm: [] };
@@ -2114,6 +2129,7 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
     const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
     const rest = { dur: Number(getPref('tg-rest', 90)) || 90, end: null, left: null, done: false };
     rest.left = rest.dur;
+    if (draft?.rest) { const r = draft.rest; if (r.dur) rest.dur = r.dur; if (r.end && r.end > Date.now()) rest.end = r.end; else if (r.end) rest.done = true; else if (r.left != null) rest.left = r.left; }
     let auto = getPref('tg-rest-auto', '1') === '1';
     let actx = null, wl = null;
     const ensureAudio = () => { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {} };
@@ -2156,6 +2172,12 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
     try { navigator.wakeLock?.request('screen').then(x => wl = x).catch(() => {}); } catch (e) {}
     if (live) { const tm = $('#lg-timer', sh); iv = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); if (tm) tm.textContent = `${pad(Math.floor(s/60))}:${pad(s%60)}`; }, 1000); }
     sh.addEventListener('click', ev => {
+      const tp = ev.target.closest('[data-techpick]');
+      if (tp) { const row = tp.closest('.addrow'), key = tp.dataset.techpick;
+        row.classList.add('techs');
+        row.innerHTML = Object.entries(TECH).map(([k, [, nm]]) => `<button class="sm ghost" type="button" data-addset="${key}" data-kind="rp" data-tk="${k}">${nm}</button>`).join('') + '<button class="sm ghost" type="button" data-techcancel aria-label="Cancelar">✕</button>';
+        return; }
+      if (ev.target.closest('[data-techcancel]')) { sync(); draw(); return; }
       const a = ev.target.closest('[data-addset]');
       if (a) {
         sync(); const [ai, ap] = a.dataset.addset.split(':'); const it = items[+ai];
@@ -2167,7 +2189,7 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
         if (isRP) {
           // rest-pause set: goes at the end of its part, starting from the RP weight (or the last set's)
           const at = idx.length ? idx[idx.length-1] + 1 : it.sets.length;
-          it.sets.splice(at, 0, { r: '', w: pt.rpW ?? lastN?.w ?? lastAny.w ?? '', x: lastAny.x ?? '', ok: false, rp: true, ...extra });
+          it.sets.splice(at, 0, { r: '', w: pt.rpW ?? lastN?.w ?? lastAny.w ?? '', x: lastAny.x ?? '', ok: false, rp: true, tk: TECH[a.dataset.tk] ? a.dataset.tk : tkOf(pt), ...extra });
         } else {
           // a normal set goes right after the last normal set (before any rest-pause set)
           const src = lastN || lastAny, at = nor.length ? nor[nor.length-1] + 1 : idx.length ? idx[0] : it.sets.length;
@@ -2208,7 +2230,7 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
         const m = it.m || exMetric({ name: it.name }), kg = isKg(m.m2), txt = M2[m.m2]?.[1] === 'text';
         const P = it.parts?.length ? it.parts : null;
         return { name: it.name.trim(), block: it.block, tag: it.tag, target: it.target || {}, m1: m.m1, m2: m.m2, ...(P ? { parts: P } : {}),
-          sets: it.sets.map(s => { const o = { r: s.r, w: kg ? num(s.w) : null, ok: s.ok }; if (P) o.p = s.p ?? 0; if (s.rp) o.rp = true; if (!kg && m.m2 !== 'none' && s.x !== '' && s.x != null) o.x = txt ? String(s.x).trim() : num(s.x); return o; })
+          sets: it.sets.map(s => { const o = { r: s.r, w: kg ? num(s.w) : null, ok: s.ok }; if (P) o.p = s.p ?? 0; if (s.rp) { o.rp = true; o.tk = tkOf(s); } if (!kg && m.m2 !== 'none' && s.x !== '' && s.x != null) o.x = txt ? String(s.x).trim() : num(s.x); return o; })
             .filter(s => s.r !== '' || s.w != null || (s.x != null && s.x !== '')) };
       });
       const progId = isFree ? 'libre' : p?.id || existing?.programId;
@@ -2253,14 +2275,32 @@ function openLogger({ date, p: pid, d: did, w: wid, free }) {
         if (changed) stampHist(np, p);
         if (changed || moved) await write(db => db.doc('programs/' + np.id).set(body(np)), [changed ? `${changed} objetivo${changed > 1 ? 's' : ''} subido${changed > 1 ? 's' : ''}` : '', moved ? `rutina de ${day.name} actualizada` : ''].filter(Boolean).join(' · ').replace(/^./, c => 'Guardado · ' + c));
       }
-      if (ok) closeSheet(); else btn.disabled = false;
+      if (ok) { dropDraft(); closeSheet(); } else btn.disabled = false;
     });
     const del = $('#lg-del', sh);
     if (del) del.addEventListener('click', async () => {
       if (del.dataset.armed !== '1') { del.dataset.armed = '1'; del.textContent = 'Confirmar borrado'; return; }
-      if (await write(db => db.doc('workouts/' + existing.id).delete(), 'Sesión borrada')) closeSheet();
+      if (await write(db => db.doc('workouts/' + existing.id).delete(), 'Sesión borrada')) { dropDraft(); closeSheet(); }
     });
-    return () => { clearInterval(iv); clearInterval(restTick); try { wl?.release(); actx?.close(); } catch (e) {} };
+    // ---- draft saving: after every change, when the app goes to the background and when the sheet closes ----
+    const fields = () => ({ dur: $('#lg-dur', sh)?.value ?? '', feel: $('#lg-feel', sh)?.value ?? '', notes: $('#lg-notes', sh)?.value ?? '', name: $('#lg-name', sh)?.value ?? null });
+    const snap = () => JSON.stringify({ items: items.map(({ last, ...it }) => it), f: fields() });
+    if (draft?.f) { const f = draft.f; if ($('#lg-dur', sh)) $('#lg-dur', sh).value = f.dur ?? ''; if ($('#lg-feel', sh)) $('#lg-feel', sh).value = f.feel ?? ''; if ($('#lg-notes', sh)) $('#lg-notes', sh).value = f.notes ?? ''; if (f.name != null && $('#lg-name', sh)) $('#lg-name', sh).value = f.name; }
+    const base = draft ? null : (sync(), snap());   // a fresh session only becomes a draft once something changes
+    let finished = false, saveT = null;
+    function dropDraft() { finished = true; clearTimeout(saveT); try { localStorage.removeItem(dKey); } catch (e) {} }
+    const saveDraft = () => {
+      clearTimeout(saveT); if (finished) return;
+      try { sync(); } catch (e) {}
+      const s = snap(); if (s === base) return;
+      try { localStorage.setItem(dKey, JSON.stringify({ ...JSON.parse(s), at: Date.now(), t0, rest: { dur: rest.dur, end: rest.end, left: rest.left } })); } catch (e) {}
+    };
+    const queueSave = () => { clearTimeout(saveT); saveT = setTimeout(saveDraft, 250); };
+    ['input', 'change', 'click'].forEach(t => sh.addEventListener(t, queueSave));
+    const onHide = () => { if (document.visibilityState === 'hidden') saveDraft(); };
+    document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', saveDraft);
+    $('#lg-draftx', sh)?.addEventListener('click', () => { dropDraft(); closeSheet(); openLogger({ date, p: pid, d: did, w: wid, free }); toast('Sesión empezada de cero'); });
+    return () => { saveDraft(); finished = true; document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', saveDraft); clearInterval(iv); clearInterval(restTick); try { wl?.release(); actx?.close(); } catch (e) {} };
   }, live ? `<span class="timer" id="lg-timer" aria-live="off">00:00</span>` : '');
 }
 
@@ -2358,8 +2398,8 @@ function setType(ex, t) {
   const P = ex.parts?.length ? ex.parts : null, total = P ? P.reduce((a, pt) => a + (Number(pt.sets) || 0), 0) : (ex.sets || 2);
   const base = P ? P[0] : { sets: ex.sets || 2, reps: ex.reps ?? '', weight: ex.weight ?? null };
   if (t === 'normal') { if (P) { ex.sets = total; ex.reps = base.reps ?? ''; ex.weight = base.weight ?? null; } delete ex.parts; }
-  else if (t === 'rp') ex.parts = [{ label: '', sets: total, reps: base.reps ?? '', weight: base.weight ?? null, rp: true, rpW: (P && P[0].rpW) ?? base.weight ?? null, rpTo: (P && P[0].rpTo) ?? null }];
-  else if (t === 'sub' && !(P?.length > 1)) { const one = { sets: base.sets || 2, reps: base.reps ?? '', weight: base.weight ?? null, rp: !!base.rp, rpW: base.rpW ?? null, rpTo: base.rpTo ?? null }; ex.parts = [{ label: 'Parte 1', ...one }, { label: 'Parte 2', ...one }]; }
+  else if (t === 'rp') ex.parts = [{ label: '', sets: total, reps: base.reps ?? '', weight: base.weight ?? null, rp: true, tk: tkOf(P?.[0]), rpW: (P && P[0].rpW) ?? base.weight ?? null, rpTo: (P && P[0].rpTo) ?? null }];
+  else if (t === 'sub' && !(P?.length > 1)) { const one = { sets: base.sets || 2, reps: base.reps ?? '', weight: base.weight ?? null, rp: !!base.rp, tk: base.tk, rpW: base.rpW ?? null, rpTo: base.rpTo ?? null }; ex.parts = [{ label: 'Parte 1', ...one }, { label: 'Parte 2', ...one }]; }
 }
 /* ---------- routine weights: the working weight lives in the routine; each change is kept in ex.hist [{d, w}] ---------- */
 const exW = e => num(e?.parts?.length ? e.parts[0].weight : e?.weight);
@@ -2437,17 +2477,19 @@ function openEditor(pid) {
           ${(b.exercises||[]).map((ex, ei) => { const pth = `days.${di}.blocks.${bi}.exercises.${ei}`, ids = `data-di="${di}" data-bi="${bi}" data-ei="${ei}"`, P = ex.parts?.length ? ex.parts : null, T = !P ? 'normal' : P.length > 1 ? 'sub' : 'rp', isOpen = openEx.has(ex);
             const more = `<button class="icon ghost more${isOpen ? ' on' : ''}" data-ed="more" ${ids} aria-label="Más opciones" aria-expanded="${isOpen}">⋯</button>`;
             const cols = (b0, rm) => `<input data-path="${b0}.sets" data-type="num" inputmode="numeric" value="${(b0 === pth ? ex : ex.parts[+b0.split('.').pop()]).sets ?? ''}" aria-label="Series"><input data-path="${b0}.reps" value="${esc((b0 === pth ? ex : ex.parts[+b0.split('.').pop()]).reps ?? '')}" aria-label="Reps"><input data-path="${b0}.weight" data-type="num" inputmode="decimal" value="${(b0 === pth ? ex : ex.parts[+b0.split('.').pop()]).weight ?? ''}" aria-label="Kg">${rm}`;
-            const rpIn = (pp, pt) => `<input data-path="${pp}.rpW" data-type="num" inputmode="decimal" value="${pt.rpW ?? ''}" placeholder="kg" aria-label="Kg al empezar el rest-pause"> → <input data-path="${pp}.rpTo" data-type="num" inputmode="decimal" value="${pt.rpTo ?? ''}" placeholder="kg" aria-label="Kg al bajar"> kg`;
+            const techSel = (pp, pt, none) => `<select data-path="${pp}.tk" data-type="tech" class="techsel" aria-label="Técnica de la última serie">${none ? `<option value=""${pt.rp ? '' : ' selected'}>Ninguna</option>` : ''}${Object.entries(TECH).map(([k, [, nm]]) => `<option value="${k}"${pt.rp && tkOf(pt) === k ? ' selected' : ''}>${nm}</option>`).join('')}</select>`;
+            const rpIn = (pp, pt) => tkOf(pt) === 'drop' ? `<input data-path="${pp}.rpW" data-type="num" inputmode="decimal" value="${pt.rpW ?? ''}" placeholder="kg" aria-label="Kg al empezar el drop set"> → <input data-path="${pp}.rpTo" data-type="num" inputmode="decimal" value="${pt.rpTo ?? ''}" placeholder="kg" aria-label="Kg al bajar"> kg`
+              : `<input data-path="${pp}.rpW" data-type="num" inputmode="decimal" value="${pt.rpW ?? ''}" placeholder="kg" aria-label="Kg de la última serie"> kg`;
             const nameIn = `<input data-path="${pth}.name" value="${esc(ex.name)}" placeholder="Ejercicio" aria-label="Ejercicio">`;
             const drag = `<button type="button" class="drag" data-drag aria-label="Arrastrar para cambiar el orden" title="Mantén y arrastra">⠿</button>`;
             const head = T === 'normal' ? `<div class="exmain">${drag}<div class="edrow">${nameIn}${cols(pth, more)}</div></div>`
-              : T === 'rp' ? `<div class="exmain">${drag}<div class="edrow">${nameIn}${cols(pth + '.parts.0', more)}</div></div><div class="rprow" style="padding-left:30px">La última serie es RP:${rpIn(pth + '.parts.0', P[0])}</div>`
+              : T === 'rp' ? `<div class="exmain">${drag}<div class="edrow">${nameIn}${cols(pth + '.parts.0', more)}</div></div><div class="rprow" style="padding-left:30px">Última serie:${techSel(pth + '.parts.0', P[0], false)}${rpIn(pth + '.parts.0', P[0])}</div>`
               : `<div class="exmain">${drag}<div class="edrow">${nameIn}<span class="muted small" style="grid-column:span 3;text-align:center">${P.reduce((t, pt) => t + (Number(pt.sets) || 0), 0)} series · ${P.length} partes</span>${more}</div></div>
             <div class="edsub" style="margin-left:32px">${P.map((pt, k) => { const pp = `${pth}.parts.${k}`; return `<div class="edrow"><input data-path="${pp}.label" value="${esc(pt.label || '')}" placeholder="Sub-bloque (ej. Unilateral)" aria-label="Nombre del sub-bloque">${cols(pp, `<button class="icon ghost" data-ed="rmpart" ${ids} data-k="${k}" aria-label="Quitar sub-bloque">×</button>`)}</div>
-              <div class="rprow"><label class="row small" style="gap:6px"><input type="checkbox" data-path="${pp}.rp" data-type="bool"${pt.rp ? ' checked' : ''} style="width:auto"> Última en RP</label>${pt.rp ? rpIn(pp, pt) : ''}</div>`; }).join('')}
+              <div class="rprow">Última:${techSel(pp, pt, true)}${pt.rp ? rpIn(pp, pt) : ''}</div>`; }).join('')}
               <button class="sm ghost" data-ed="addpart" ${ids} style="align-self:flex-start;font-size:12.5px;padding:5px 8px">+ Sub-bloque</button></div>`;
             const opts = isOpen ? `<div class="exmore"><label class="f" style="grid-column:1/-1"><span class="label">Nota</span><input data-path="${pth}.note" value="${esc(ex.note||'')}" placeholder="Opcional"></label>
-              <label class="f"><span class="label">Series</span><select data-edtype ${ids} aria-label="Tipo de series">${[['normal', 'Normal'], ['rp', 'Termina en RP'], ['sub', 'Sub-bloques']].map(([v, l]) => `<option value="${v}"${T === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+              <label class="f"><span class="label">Series</span><select data-edtype ${ids} aria-label="Tipo de series">${[['normal', 'Normal'], ['rp', 'Última con técnica'], ['sub', 'Sub-bloques']].map(([v, l]) => `<option value="${v}"${T === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
               <label class="f"><span class="label">Anotar además</span><select data-path="${pth}.m2" aria-label="Qué se anota además de las reps">${(() => { const auto = exMetric({ name: ex.name, reps: ex.reps }).m2; return [['', `Auto · ${M2[auto][0]}`], ...Object.entries(M2).map(([k, v]) => [k, v[0]])].map(([k, l]) => `<option value="${k}"${(ex.m2 || '') === k ? ' selected' : ''}>${l}</option>`).join(''); })()}</select></label>
               <button class="sm danger" data-ed="rmex" ${ids} style="grid-column:1/-1;justify-self:start">Quitar ejercicio</button></div>`
               : ex.note ? `<div class="exnote">${esc(ex.note)}</div>` : '';
@@ -2461,6 +2503,9 @@ function openEditor(pid) {
     const onInput = ev => {
       const el = ev.target, path = el.dataset?.path; if (!path) return;
       let v = el.value; if (el.dataset.type === 'num') v = num(v); if (el.dataset.type === 'weekday') v = v === '' ? null : Number(v); if (el.dataset.type === 'bool') v = el.checked;
+      if (el.dataset.type === 'tech') { if (ev.type !== 'change') return; const ks = path.split('.'); let o = draft; for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]];
+        o.rp = !!v; if (v) { o.tk = v; if (!hasV(o.rpW)) o.rpW = o.weight ?? null; } else delete o.tk;
+        const y = sh.scrollTop; draw(sh); sh.scrollTop = y; return; }
       const ks = path.split('.'); let o = draft; for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]]; o[ks[ks.length-1]] = v;
       if (el.dataset.type === 'bool' && ev.type === 'change') { if (v && ks[ks.length-1] === 'rp' && !hasV(o.rpW)) o.rpW = o.weight ?? null; const y = sh.scrollTop; draw(sh); sh.scrollTop = y; }
     };
@@ -2524,7 +2569,7 @@ function openEditor(pid) {
         case 'addex': D[di].blocks[bi].exercises.push({ id: uid(), name: '', sets: 2, reps: '', weight: null, note: '' }); break;
         case 'rmex': D[di].blocks[bi].exercises.splice(ei, 1); break;
         case 'addpart': { const ex = D[di].blocks[bi].exercises[ei], l = ex.parts[ex.parts.length-1];
-          ex.parts.push({ label: 'Parte ' + (ex.parts.length + 1), sets: l.sets || 2, reps: l.reps ?? '', weight: l.weight ?? null, rp: !!l.rp, rpW: l.rpW ?? null, rpTo: l.rpTo ?? null }); break; }
+          ex.parts.push({ label: 'Parte ' + (ex.parts.length + 1), sets: l.sets || 2, reps: l.reps ?? '', weight: l.weight ?? null, rp: !!l.rp, tk: l.tk, rpW: l.rpW ?? null, rpTo: l.rpTo ?? null }); break; }
         case 'rmpart': { const ex = D[di].blocks[bi].exercises[ei]; ex.parts.splice(+b.dataset.k, 1); if (ex.parts.length === 1 && !ex.parts[0].rp) setType(ex, 'normal'); else if (!ex.parts.length) delete ex.parts; break; }
         case 'addblock': D[di].blocks.push({ id: uid(), title: '', tag: '', exercises: [] }); break;
         case 'rmblock': D[di].blocks.splice(bi, 1); break;
